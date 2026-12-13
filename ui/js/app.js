@@ -145,7 +145,7 @@
   const patchText = (p) => `<b>v${esc(p.v)}</b>  ${esc(p.title)}  <span class="muted">${esc(p.date)} · ${esc(p.kind)}${p.v === appVer ? ' · 지금 버전' : ''}</span>\n${p.items.map((x) => `  · ${esc(x)}`).join('\n')}`;
 
   function progBig() {
-    loadHubLatest();
+    loadHubLatest(); loadApps();
     const newer = hubLatest && appVer && hubLatest !== appVer;
     const state = !appVer ? '브라우저 미리보기라 버전이 없어요' : !hubLatest ? '최신 버전 확인 중…' : newer ? `<span class="is-warn">새 버전 v${esc(hubLatest)}이 있어요</span>` : '최신 버전이에요';
     return `<div class="pg">
@@ -163,11 +163,31 @@
         </div>
       </section>
       <h3 class="pg__head">다른 프로그램</h3>
-      <ul class="pg__list">
-        <li><img src="images/calendar-icon-96.webp" alt="" width="44" height="44" style="border-radius:10px"><p><b>코워크 캘린더</b><span>${esc(S.release?.tag || '최신 버전')} · Windows · 대화로 짠 일정을 위젯·아이폰에 띄우는 캘린더</span></p><a class="u-btn" href="https://github.com/yde5536/URIGG-ClaudeCalender/releases/latest/download/CoworkCalendar-setup.exe">다운로드</a></li>
-      </ul>
+      <ul class="pg__list">${APPS.map(appRow).join('')}</ul>
     </div>`;
   }
+  /* 다른 프로그램: 새 프로그램은 한 줄 추가. 버전은 칸을 열 때마다 GitHub 최신 릴리스에서 바로 읽는다 (5분에 한 번)
+     file = 릴리스에 늘 같은 이름으로 올라가는 설치 파일 (releases/latest/download/<file>) */
+  const APPS = [
+    { repo: 'URIGG-ClaudeCalender', name: '코워크 캘린더', icon: 'images/calendar-icon-96.webp', file: 'CoworkCalendar-setup.exe', desc: '대화로 짠 일정을 위젯·아이폰에 띄우는 캘린더' },
+    { repo: 'URIGG-ACCLapTimer', name: 'ACC 랩타임 기록기', icon: 'images/acc-laptimer-icon-128.png', file: 'AccLapTimer-setup.exe', desc: 'ACC 랩이 끝날 때마다 랩타임 · 섹터 · 서킷 · 차량을 자동으로 기록' },
+  ];
+  const appRel = {};
+  let appsChecked = 0;
+  function loadApps() {
+    if (Date.now() - appsChecked < 5 * 60_000) return;
+    appsChecked = Date.now();
+    for (const a of APPS) Store.local(`https://api.github.com/repos/yde5536/${a.repo}/releases/latest`).then((r) => {
+      if (!r?.tag_name || appRel[a.repo]?.tag === r.tag_name) return;
+      appRel[a.repo] = { tag: r.tag_name, at: r.published_at };
+      if (open === 'programs') refreshBig();
+    });
+  }
+  const appRow = (a) => {
+    const rel = appRel[a.repo] || (a.repo === 'URIGG-ClaudeCalender' && S.release ? { tag: S.release.tag, at: S.release.publishedAt } : null);
+    const ver = rel ? `${esc(rel.tag)}${rel.at ? ` · ${md(ymd(Date.parse(rel.at)))} 나옴` : ''}` : '버전 확인 중…';
+    return `<li><img src="${a.icon}" alt="" width="44" height="44" style="border-radius:10px"><p><b>${esc(a.name)}</b><span>${ver} · Windows · ${esc(a.desc)}</span></p><span class="pg__btns"><a class="u-btn-ghost" href="https://github.com/yde5536/${a.repo}/releases">변경 기록 ↗</a><a class="u-btn" href="https://github.com/yde5536/${a.repo}/releases/latest/download/${a.file}">다운로드</a></span></li>`;
+  };
   const ctfLen = (e) => { const h = Math.round((Date.parse(e.finish) - Date.parse(e.start)) / 3_600_000); return h % 24 === 0 ? `${h / 24}일` : `${h}시간`; };
   const curVuln = () => S.vulns.length ? S.vulns[((vulnAt % S.vulns.length) + S.vulns.length) % S.vulns.length] : null;
   function vulnBig() {
