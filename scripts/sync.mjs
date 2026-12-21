@@ -1,7 +1,7 @@
 // 동기화(수동): 웹사이트·브랜드 저장소의 공통 파일을 허브로 가져온다.  npm run sync
 // 이 목록에 있는 파일만 덮어쓴다. 허브에서 따로 키우고 싶은 파일은 목록에서 빼면 그때부터 허브 전용.
 // 두 저장소가 이 저장소 옆에 나란히 있어야 한다 (../URIGG-WebSite, ../URIGG-Brand).
-import { cpSync, existsSync } from 'node:fs';
+import { cpSync, existsSync, rmSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { execSync } from 'node:child_process';
 
@@ -21,6 +21,7 @@ const SHARED = [
 
 for (const dir of [WEB, BRAND]) if (!existsSync(dir)) { console.error(`없음: ${dir}`); process.exit(1); }
 for (const [from, to] of SHARED) {
+  if (statSync(from).isDirectory()) rmSync(join(ROOT, to), { recursive: true, force: true }); // 폴더는 비우고: 이름이 바뀐 옛 빌드 파일이 쌓이지 않게
   cpSync(from, join(ROOT, to), { recursive: true, force: true });
   console.log(`✓ ${to}`);
 }

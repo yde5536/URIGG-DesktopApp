@@ -49,7 +49,11 @@ window.Tools = (() => {
 
   /* ── HTML 엔티티 ── */
   const NAMED = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', copy: '©', reg: '®' };
-  const htmlDecode = (s) => s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, k) => (k[0] === '#' ? String.fromCodePoint(k[1].toLowerCase() === 'x' ? parseInt(k.slice(2), 16) : +k.slice(1)) : NAMED[k.toLowerCase()] ?? m));
+  const htmlDecode = (s) => s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, k) => {
+    if (k[0] !== '#') return Object.hasOwn(NAMED, k.toLowerCase()) ? NAMED[k.toLowerCase()] : m;
+    const n = k[1].toLowerCase() === 'x' ? parseInt(k.slice(2), 16) : +k.slice(1);
+    return n <= 0x10ffff ? String.fromCodePoint(n) : m; // 없는 글자 번호는 그대로 둔다
+  });
   const htmlEncode = (s) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
   /* ── ROT / 시저 ── */
@@ -125,8 +129,19 @@ window.Tools = (() => {
   /* ── 계산기: eval 없이 직접 읽는다 ── */
   const FN = { sqrt: Math.sqrt, abs: Math.abs, round: Math.round, floor: Math.floor, ceil: Math.ceil, log: Math.log10, ln: Math.log, log2: Math.log2, sin: Math.sin, cos: Math.cos, tan: Math.tan, exp: Math.exp, min: Math.min, max: Math.max, pow: Math.pow };
   const CONST = { pi: Math.PI, e: Math.E };
+  // 1,000 같은 천 단위 쉼표는 지우되, max(1,200)처럼 함수 괄호 안의 쉼표는 인자를 나누는 것이라 둔다
+  function dropCommas(s) {
+    const fn = []; let out = '';
+    for (let i = 0; i < s.length; i++) {
+      const c = s[i];
+      if (c === '(') fn.push(/[a-z]\w*\s*$/i.test(s.slice(0, i))); else if (c === ')') fn.pop();
+      if (c === ',' && !fn.includes(true) && /\d$/.test(out) && /^\d{3}(?!\d)/.test(s.slice(i + 1))) continue;
+      out += c;
+    }
+    return out;
+  }
   function calc(src) {
-    const s = src.replace(/×/g, '*').replace(/÷/g, '/').replace(/,(?=\d{3}\b)/g, '').replace(/\*\*/g, '^');
+    const s = dropCommas(src.replace(/×/g, '*').replace(/÷/g, '/').replace(/\*\*/g, '^'));
     const tok = s.match(/0x[0-9a-f]+|0b[01]+|\d*\.?\d+(?:e[+-]?\d+)?|[a-z_][a-z0-9_]*|[-+*/%^(),]|\S/gi) || [];
     let i = 0;
     const peek = () => tok[i], take = () => tok[i++];
@@ -143,8 +158,8 @@ window.Tools = (() => {
       if (/^0b/i.test(t)) return parseInt(t.slice(2), 2);
       if (/^[\d.]/.test(t)) return parseFloat(t);
       const k = t.toLowerCase();
-      if (k in CONST) return CONST[k];
-      if (k in FN) { want('('); const args = [expr()]; while (peek() === ',') { take(); args.push(expr()); } want(')'); return FN[k](...args); }
+      if (Object.hasOwn(CONST, k)) return CONST[k];
+      if (Object.hasOwn(FN, k)) { want('('); const args = [expr()]; while (peek() === ',') { take(); args.push(expr()); } want(')'); return FN[k](...args); }
       throw new Error(`모르는 글자 '${t}'`);
     }
     const v = expr();
@@ -158,7 +173,7 @@ window.Tools = (() => {
   const n2ip = (n) => [24, 16, 8, 0].map((s) => Math.floor(n / 2 ** s) % 256).join('.');
   function cidr(a, b) {
     let ip, prefix;
-    if (a.includes('/')) { [ip, prefix] = a.split('/'); prefix = +prefix; }
+    if (a.includes('/')) { [ip, prefix] = a.split('/'); prefix = /^\d{1,2}$/.test(prefix) ? +prefix : -1; }
     else if (b) {
       ip = a; const m = ip2n(b); if (m == null) return null;
       const bits = m.toString(2).padStart(32, '0');

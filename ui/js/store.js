@@ -5,7 +5,7 @@ window.Store = (() => {
   const V = 'hub2'; // 엣지 캐시 열쇠. 응답 모양이 바뀌면 올린다
   const get = async (url, opts = {}) => {
     try {
-      const res = await fetch(url, { cache: 'no-store', ...opts });
+      const res = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(15_000), ...opts });
       if (!res.ok) return null;
       return await res.json();
     } catch { return null; }

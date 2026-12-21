@@ -3,6 +3,7 @@
 use serde::Serialize;
 use std::sync::Mutex;
 use sysinfo::{Disks, ProcessesToUpdate, System};
+use tauri::Manager;
 
 pub struct SysState(pub Mutex<System>);
 
@@ -49,9 +50,11 @@ pub struct Info {
     battery: Option<Battery>,
 }
 
-#[tauri::command]
-pub fn system_info(state: tauri::State<SysState>) -> Info {
-    let mut sys = state.0.lock().unwrap();
+// (async): 창을 그리는 메인 스레드가 아니라 따로 돈다. 프로세스를 다 훑는 동안 화면이 멈칫하지 않게
+#[tauri::command(async)]
+pub fn system_info(app: tauri::AppHandle) -> Info {
+    let state = app.state::<SysState>();
+    let mut sys = state.0.lock().unwrap_or_else(|e| e.into_inner());
     sys.refresh_cpu_usage();
     sys.refresh_memory();
     sys.refresh_processes(ProcessesToUpdate::All, true);

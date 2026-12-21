@@ -10,32 +10,43 @@ window.Auth = (() => {
   const read = (k) => { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch { return null; } };
   const write = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch {} };
 
+  let dead = false; // 갱신 토큰을 서버가 거절함 = 진짜 만료. 인터넷이 안 되는 것과 구분한다
   const save = (s) => {
+    dead = false;
     if (!s.expires_at && s.expires_in) s.expires_at = Math.floor(Date.now() / 1000) + s.expires_in;
     write(SESSION, s);
     return s;
   };
   async function token(body, grant) {
-    const res = await fetch(`${URL}/auth/v1/token?grant_type=${grant}`, { method: 'POST', headers: { apikey: KEY, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const res = await fetch(`${URL}/auth/v1/token?grant_type=${grant}`, { method: 'POST', headers: { apikey: KEY, 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(15_000) });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error_description || data.msg || data.error || `로그인 실패 (${res.status})`);
+    if (!res.ok) throw Object.assign(new Error(data.error_description || data.msg || data.error || `로그인 실패 (${res.status})`), { status: res.status });
     return save(data);
   }
   let refreshing = null;
-  // 만료 1분 전이면 미리 갱신한다. 갱신 토큰도 안 되면 null (다시 로그인)
+  async function refresh(used) {
+    try { return await token({ refresh_token: used }, 'refresh_token'); }
+    catch (err) {
+      const now = read(SESSION); // 그새 달력 위젯이 먼저 갱신했으면 그것을 쓴다
+      if (now?.refresh_token && now.refresh_token !== used && now.expires_at * 1000 > Date.now()) return now;
+      if ([400, 401, 403].includes(err.status)) dead = true;
+      return null;
+    }
+  }
+  // 만료 1분 전이면 미리 갱신한다. 못 하면 null: expired()면 다시 로그인, 아니면 인터넷 문제라 나중에 다시
   async function session() {
     const s = read(SESSION);
     if (!s?.access_token) return null;
     if (s.expires_at * 1000 > Date.now() + 60_000) return s;
     if (!s.refresh_token) return null;
-    refreshing ||= token({ refresh_token: s.refresh_token }, 'refresh_token').catch(() => null).finally(() => { refreshing = null; });
+    refreshing ||= refresh(s.refresh_token).finally(() => { refreshing = null; });
     return refreshing;
   }
   // Supabase 데이터(REST). 로그인 안 되어 있으면 'login' 오류
   async function rest(path, opts = {}) {
     const s = await session();
     if (!s) throw new Error('login');
-    const res = await fetch(`${URL}/rest/v1/${path}`, { ...opts, headers: { apikey: KEY, Authorization: `Bearer ${s.access_token}`, 'Content-Type': 'application/json', Prefer: 'return=representation', ...(opts.headers || {}) } });
+    const res = await fetch(`${URL}/rest/v1/${path}`, { signal: AbortSignal.timeout(15_000), ...opts, headers: { apikey: KEY, Authorization: `Bearer ${s.access_token}`, 'Content-Type': 'application/json', Prefer: 'return=representation', ...(opts.headers || {}) } });
     if (res.status === 401) throw new Error('login');
     if (!res.ok) throw new Error(`rest ${res.status}`);
     return res.status === 204 ? null : res.json().catch(() => null);
@@ -47,6 +58,7 @@ window.Auth = (() => {
   return {
     signIn: (email, password) => token({ email, password }, 'password'),
     session, rest,
+    expired: () => dead || !read(SESSION)?.refresh_token,
     email: () => read(SESSION)?.user?.email || '',
     hasSession: () => !!read(SESSION)?.refresh_token,
     signOut() { write(SESSION, null); write(PIN, null); write(FAILS, null); },

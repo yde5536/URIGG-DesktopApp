@@ -29,14 +29,16 @@
     e.preventDefault();
     openUrl(a.href);
   });
+  document.addEventListener('auxclick', (e) => { const a = e.button === 1 && e.target.closest('a[href^="http"]'); if (a) { e.preventDefault(); openUrl(a.href); } }); // 휠 클릭도
 
   /* ── 설정 (이 PC에만) ── */
   const SET_KEY = 'urigg-hub-settings';
-  const settings = { size: '', close: 'tray', idle: 30, startLock: true, update: true, ...(JSON.parse(localStorage.getItem(SET_KEY) || '{}')) };
+  let savedSet = {}; try { savedSet = JSON.parse(localStorage.getItem(SET_KEY) || '{}'); } catch {}
+  const settings = { size: '', close: 'tray', idle: 30, startLock: true, update: true, ...savedSet };
   const saveSettings = () => localStorage.setItem(SET_KEY, JSON.stringify(settings));
 
   /* ── 데이터 ── */
-  const S = { news: [], kev: [], ctf: [], activity: {}, release: null, posts: [], net: null, events: [], ddays: [], vulns: [], keywords: [], patches: [], loggedIn: false };
+  const S = { news: [], kev: [], ctf: [], activity: {}, release: null, posts: [], net: null, events: [], ddays: [], vulns: [], keywords: [], patches: [], loggedIn: false, got: {} }; // got: 한 번이라도 받아 온 것 (없음과 못 받음을 구분)
 
   /* ── 시계 · 날짜 · 지지직 제목 ── */
   const tick = () => {
@@ -72,7 +74,7 @@
     pings.push({ t: at, ms }); pings = pings.filter((p) => Date.now() - p.t < WINDOW);
     try { localStorage.setItem(PING_KEY, JSON.stringify(pings)); } catch {}
     drawDock();
-    if (open === 'net') refreshBig();
+    if (open === 'net') refreshBig(true);
   };
   const schedulePing = () => setTimeout(() => { ping(); schedulePing(); }, 30_000 - (Date.now() % 30_000) + 20);
 
@@ -83,18 +85,18 @@
   let vulnAt = (() => { const v = +localStorage.getItem('urigg-hub-vuln'); return Number.isInteger(v) ? v : kstDay(Date.now()); })();
   const PANELS = [
     { id: 'news', title: 'Security News', status: () => ({ text: S.news.length ? `${S.news.length}건` : '—' }),
-      body: () => (S.news.length ? `<ol class="rows">${S.news.map((x) => `<li><span>${esc(x.source)}</span><a href="${esc(x.link)}">${esc(x.title)}</a><time>${ago(x.date)}</time></li>`).join('')}</ol>` : '<p class="empty">최근 3일 안에 올라온 뉴스가 없어요.</p>') },
+      body: () => (S.news.length ? `<ol class="rows">${S.news.map((x) => `<li><span>${esc(x.source)}</span><a href="${esc(x.link)}">${esc(x.title)}</a><time>${ago(x.date)}</time></li>`).join('')}</ol>` : `<p class="empty">${S.got.news ? '최근 3일 안에 올라온 뉴스가 없어요.' : '뉴스를 아직 불러오지 못했어요.'}</p>`) },
     { id: 'kev', title: 'KEV', status: () => { const n = newKev().length; return n ? { text: `${n} new`, warn: true } : { text: S.kev.length ? `${S.kev.length}건` : '—' }; },
-      body: () => `<ol class="rows">${S.kev.map((v) => `<li><span>${esc(v.vendor)}</span><a href="https://nvd.nist.gov/vuln/detail/${esc(v.cve)}">${v.ransomware ? '<b class="chip">랜섬웨어</b> ' : ''}${esc(v.cve)} · ${esc(v.product)}</a><time>${ago(`${v.added}T12:00:00-05:00`)}</time></li>`).join('')}</ol>` },
+      body: () => (!S.kev.length ? '<p class="empty">KEV를 아직 불러오지 못했어요.</p>' : '') + `<ol class="rows">${S.kev.map((v) => `<li><span>${esc(v.vendor)}</span><a href="https://nvd.nist.gov/vuln/detail/${esc(v.cve)}">${v.ransomware ? '<b class="chip">랜섬웨어</b> ' : ''}${esc(v.cve)} · ${esc(v.product)}</a><time>${ago(`${v.added}T12:00:00-05:00`)}</time></li>`).join('')}</ol>` },
     { id: 'vuln', title: 'Vuln', status: () => ({ text: curVuln()?.alias || '—' }), body: () => vulnBig() },
     { id: 'ctf', title: 'CTF', status: () => ({ text: S.ctf.length ? `${S.ctf.length}개 · 초보 ${S.ctf.filter((e) => e.beginner).length}` : '—' }),
-      body: () => `<ul class="rows ctf">${S.ctf.map((e) => { const live = Date.parse(e.start) <= Date.now(); return `<li><a href="${esc(e.url)}">${esc(e.title)}${e.beginner ? '<b class="chip">초보</b>' : ''}</a><time>${live ? `진행 중 · ${Math.ceil((Date.parse(e.finish) - Date.now()) / 3_600_000)}시간 남음` : `${kst(Date.parse(e.start)).getUTCMonth() + 1}/${kst(Date.parse(e.start)).getUTCDate()} ${hm(e.start)} · ${ctfLen(e)}`}</time></li>`; }).join('') || '<li class="empty">45일 안에 예정된 CTF가 없어요.</li>'}</ul>` },
+      body: () => `<ul class="rows ctf">${S.ctf.map((e) => { const live = Date.parse(e.start) <= Date.now(); return `<li><a href="${esc(e.url)}">${esc(e.title)}${e.beginner ? '<b class="chip">초보</b>' : ''}</a><time>${live ? `진행 중 · ${Math.max(0, Math.ceil((Date.parse(e.finish) - Date.now()) / 3_600_000))}시간 남음` : `${kst(Date.parse(e.start)).getUTCMonth() + 1}/${kst(Date.parse(e.start)).getUTCDate()} ${hm(e.start)} · ${ctfLen(e)}`}</time></li>`; }).join('') || `<li class="empty">${S.got.ctf ? '45일 안에 예정된 CTF가 없어요.' : 'CTF를 아직 불러오지 못했어요.'}</li>`}</ul>` },
     { id: 'tools', title: 'Tools', keep: true, status: () => ({ text: '인코딩 · 해시' }), body: () => toolsBig(), bind: (b) => bindTools(b) },
     { id: 'net', title: 'Network', status: () => { const m = lastMs(); return { text: m === undefined ? '—' : m === null ? '끊김' : `${m} ms`, warn: m === null }; }, body: () => netBig() },
-    { id: 'weather', title: 'Weather', status: () => (W.now ? { text: `${Math.round(W.now.temperature_2m)}° ${wDesc(W.now.weather_code)}` } : { text: '—' }), body: () => weatherBig(), bind: (b) => bindWeather(b), onOpen: () => loadWeather().then(() => open === 'weather' && refreshBig()) },
+    { id: 'weather', title: 'Weather', status: () => (W.now ? { text: `${Math.round(W.now.temperature_2m)}° ${wDesc(W.now.weather_code)}` } : { text: '—' }), body: () => weatherBig(), bind: (b) => bindWeather(b), onOpen: () => loadWeather().then(() => open === 'weather' && refreshBig(true)) },
     { id: 'todo', title: 'Todo', status: () => { const n = todos.filter((t) => !t.done).length; return { text: n ? `${n}개 남음` : '—' }; }, body: () => todoBig(), bind: (b) => bindTodo(b) },
-    { id: 'memo', title: 'Memo', keep: true, status: () => ({ text: memos.length ? `${memos.length}개` : '—' }), body: () => memoBig(), bind: (b) => bindMemo(b) },
-    { id: 'activity', title: 'Activity', status: () => ({ text: `연속 ${streakDays()}일` }), body: () => activityBig(), onOpen: () => loadCommits().then(() => open === 'activity' && refreshBig()) },
+    { id: 'memo', title: 'Memo', keep: true, status: () => ({ text: memos.length ? `${memos.length}개` : '—' }), body: () => memoBig(), bind: (b) => bindMemo(b), onData: (b) => { b.querySelector('#mm-grid').innerHTML = memoCards(); } },
+    { id: 'activity', title: 'Activity', status: () => ({ text: `연속 ${streakDays()}일` }), body: () => activityBig(), onOpen: () => loadCommits().then(() => open === 'activity' && refreshBig(true)) },
     { id: 'system', title: 'System', keep: true, status: () => (SYS ? { text: `CPU ${Math.round(SYS.cpu)}%` } : { text: '—' }), body: () => systemBig(), onOpen: () => sysLoop(true), onClose: () => sysLoop(false) },
     // 위: 지금 쓰는 이 허브(버전·업데이트), 아래: 다른 프로그램 내려받기. 허브에서 허브를 받는 건 이상하니까
     // 패치노트: 모든 버전, 최근 것이 맨 위 (data/patches.json, 릴리스할 때마다 맨 위에 한 칸 더한다)
@@ -137,7 +139,7 @@
   function loadHubLatest() {
     if (Date.now() - hubChecked < 10 * 60_000) return;
     hubChecked = Date.now();
-    Store.local('https://api.github.com/repos/yde5536/URIGG-DesktopApp/releases/latest').then((r) => { if (r?.tag_name) { hubLatest = r.tag_name.replace(/^v/, ''); drawDock(); if (open === 'programs') refreshBig(); } });
+    Store.local('https://api.github.com/repos/yde5536/URIGG-DesktopApp/releases/latest').then((r) => { if (!r?.tag_name) { hubChecked = Date.now() - 9 * 60_000; return; } hubLatest = r.tag_name.replace(/^v/, ''); drawDock(); if (open === 'programs') refreshBig(true); }); // 실패하면 1분 뒤부터 다시
   }
   /* ── 칸: Patch Notes — 버전마다 카드 하나, 최근 것이 맨 위. 지금 쓰는 버전에 표시 ── */
   const patchCard = (p) => `<article class="pn__card${p.v === appVer ? ' is-now' : ''}"><header><b>v${esc(p.v)}</b><span class="pn__kind${p.kind === '기능' ? ' is-feat' : ''}">${esc(p.kind)}</span><span class="pn__title">${esc(p.title)}</span>${p.v === appVer ? '<span class="pn__now">지금 버전</span>' : ''}<time>${esc(p.date)}</time></header><ul>${p.items.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></article>`;
@@ -178,9 +180,10 @@
     if (Date.now() - appsChecked < 5 * 60_000) return;
     appsChecked = Date.now();
     for (const a of APPS) Store.local(`https://api.github.com/repos/yde5536/${a.repo}/releases/latest`).then((r) => {
-      if (!r?.tag_name || appRel[a.repo]?.tag === r.tag_name) return;
+      if (!r?.tag_name) { appsChecked = Date.now() - 4 * 60_000; return; }
+      if (appRel[a.repo]?.tag === r.tag_name) return;
       appRel[a.repo] = { tag: r.tag_name, at: r.published_at };
-      if (open === 'programs') refreshBig();
+      if (open === 'programs') refreshBig(true);
     });
   }
   const appRow = (a) => {
@@ -267,7 +270,20 @@
     try { localStorage.setItem('urigg-hub-vuln', String(((vulnAt % S.vulns.length) + S.vulns.length) % S.vulns.length)); } catch {}
     refreshBig(); drawDock();
   }
-  function refreshBig() { const el = stage.querySelector('.big__body'), p = PANELS.find((x) => x.id === open); if (el && p) el.innerHTML = p.body(); }
+  // 열린 칸 다시 그리기. auto(데이터가 저절로 바뀐 때)면 쓰던 글을 지우지 않게: keep 칸은 onData만, 입력 중인 칸은 그대로 둔다
+  function refreshBig(auto) {
+    const el = stage.querySelector('.big__body'), p = PANELS.find((x) => x.id === open);
+    if (!el || !p) return;
+    if (auto) {
+      if (p.keep) return p.onData?.(el);
+      const typing = [...el.querySelectorAll('input, textarea')].some((i) => i === document.activeElement || i.value !== i.defaultValue);
+      if (typing) return;
+    }
+    // 안쪽 목록을 스크롤해 둔 자리를 지킨다
+    const all = () => [el, ...el.querySelectorAll('*')], tops = all().map((x) => x.scrollTop);
+    el.innerHTML = p.body();
+    if (tops.some(Boolean)) all().forEach((x, i) => { if (tops[i]) x.scrollTop = tops[i]; });
+  }
   function summon(id) {
     const p = PANELS.find((x) => x.id === id);
     if (!p || flying || open === id) return;
@@ -305,7 +321,7 @@
     const el = stage.querySelector('.big'), btn = dock.querySelector(`[data-id="${open}"]`);
     PANELS.find((x) => x.id === open)?.onClose?.();
     open = null; stage.classList.remove('is-summoned');
-    const done = () => { el.remove(); btn.classList.remove('is-away'); cmd.focus(); };
+    const done = () => { el.remove(); btn.classList.remove('is-away'); if (lockEl.hidden) cmd.focus(); };
     if (reduced || instant) { flying = false; return done(); }
     flying = true;
     el.querySelector('.big__body').animate([{ opacity: 1 }, { opacity: 0, offset: 0.35 }, { opacity: 0 }], { duration: FLY + 60, fill: 'forwards' });
@@ -345,7 +361,7 @@
     $('#dday-list').innerHTML = S.ddays.filter((d) => d !== m).sort((a, b) => a.target.localeCompare(b.target))
       .map((d) => `<li data-id="${esc(d.id)}" class="${daysTo(d.target) < 0 ? 'is-past' : ''}"><b>${ddLabel(daysTo(d.target))}</b><span>${esc(d.title)}</span><time>${md(d.target)}</time><button type="button" class="dday__btn" data-act="main">메인</button><button type="button" class="dday__btn" data-act="del" aria-label="삭제">×</button></li>`).join('');
   }
-  async function loadDdays() { try { S.ddays = (await Auth.rest('ddays?select=id,title,target,is_main&order=target.asc')) || []; } catch { S.ddays = []; } drawDdays(); buildAlerts(); }
+  async function loadDdays() { try { S.ddays = (await Auth.rest('ddays?select=id,title,target,is_main&order=target.asc')) || []; } catch {} drawDdays(); drawDock(); buildAlerts(); }
   $('#dday-list').addEventListener('click', async (e) => {
     const b = e.target.closest('[data-act]'); if (!b) return;
     const id = b.closest('li').dataset.id;
@@ -462,22 +478,26 @@
   let pomo = load(PO_KEY, null); // { focus, rest, total, round, phase: 'focus'|'rest', end }
   const study = load(ST_KEY, { days: {}, running: null });
   let memos = load(MEMO_KEY, []), todos = load(TODO_KEY, []);
+  // 예전 버전에서 만든 id 없는 항목: 동기화 전에 붙여야 한다 (안 그러면 합칠 때 서로 덮어쓴다)
+  if (Sync.ensureIds(todos)) save(TODO_KEY, todos);
+  if (Sync.ensureIds(memos)) save(MEMO_KEY, memos);
   // 할 일·메모: 이 PC에 먼저 저장하고, 잠깐 뒤 바뀐 것만 Supabase에 올린다
   const later = {};
-  const pushSoon = (kind, list) => { clearTimeout(later[kind]); later[kind] = setTimeout(() => Sync.push(kind, list()), 400); };
+  const pushSoon = (kind, list) => { clearTimeout(later[kind]); later[kind] = setTimeout(() => Sync.push(kind, list), 400); };
   const saveTodos = () => { Sync.ensureIds(todos); save(TODO_KEY, todos); pushSoon('todo', () => todos); };
   const saveMemos = () => { Sync.ensureIds(memos); save(MEMO_KEY, memos); pushSoon('memo', () => memos); };
   // 받아 와서 합치고, 못 올린 것은 올린다. 바뀐 게 있으면 true
   async function syncNotes() {
     const before = JSON.stringify([todos, memos]);
-    const [t, mm] = await Promise.all([Sync.pull('todo', todos), Sync.pull('memo', memos)]);
-    if (t) { todos = t.sort((a, b) => a.t - b.t); save(TODO_KEY, todos); await Sync.push('todo', todos); }
-    if (mm) { memos = mm.sort((a, b) => b.t - a.t); save(MEMO_KEY, memos); await Sync.push('memo', memos); }
+    await Promise.all([
+      Sync.sync('todo', () => todos, (t) => { todos = t.sort((a, b) => a.t - b.t); save(TODO_KEY, todos); }),
+      Sync.sync('memo', () => memos, (m) => { memos = m.sort((a, b) => b.t - a.t); save(MEMO_KEY, memos); }),
+    ]);
     return JSON.stringify([todos, memos]) !== before;
   }
   const left = (ms) => { const s = Math.max(0, Math.ceil(ms / 1000)), h = Math.floor(s / 3600); return h ? `${h}:${two(Math.floor(s / 60) % 60)}:${two(s % 60)}` : `${two(Math.floor(s / 60))}:${two(s % 60)}`; };
   const fmtMin = (m) => { m = Math.round(m); const h = Math.floor(m / 60); return h ? `${h}시간${m % 60 ? ` ${m % 60}분` : ''}` : `${m}분`; };
-  const fmtDur = (ms) => (ms < 60_000 ? `${Math.round(ms / 1000)}초` : fmtMin(ms / 60_000));
+  const fmtDur = (ms) => { const s = Math.round(ms / 1000); return s < 60 ? `${s}초` : s < 3600 && s % 60 ? `${Math.floor(s / 60)}분 ${s % 60}초` : fmtMin(ms / 60_000); };
   // 알람은 몇 시간 뒤일 수 있어 빼고, 타이머와 뽀모도로만
   const nextEnd = () => { const v = Math.min(...timers.filter((t) => t.kind === 'timer').map((t) => t.end), pomo ? pomo.end : Infinity); return Number.isFinite(v) ? v : null; };
   const addStudy = (min, day = ymd()) => { study.days[day] = Math.max(0, (study.days[day] || 0) + min); save(ST_KEY, study); };
@@ -517,6 +537,7 @@
   const kv = (rows) => `<span class="kv">${rows.map(([k, v]) => `<span class="kv__k">${k}</span><span>${v}</span>`).join('')}</span>`;
   const opts = (rest, names) => { const on = {}; let r = rest; for (;;) { const m = r.match(/^(-[a-z]+)(?:\s+|$)/i); if (!m || !names.includes(m[1])) break; on[m[1]] = true; r = r.slice(m[0].length); } return [on, r]; };
   const usage = (name) => `<span class="warn">사용법:</span> ${docOf(name).usage.map(esc).join('  ·  ')}  <span class="muted">(help ${name})</span>`;
+  const tooLong = (s) => [...s].length > Sync.MAX;
   const warnLine = (s) => `<span class="warn">${s}</span>`;
 
   /* ── 칸: Tools (글을 넣으면 여러 변환이 한꺼번에, 옆에 진법 · 서브넷 · 권한) ── */
@@ -588,14 +609,15 @@
       Store.local(`https://air-quality-api.open-meteo.com/v1/air-quality?${q}&current=pm10,pm2_5`),
     ]);
     if (f?.current) Object.assign(W, { now: f.current, hourly: f.hourly, daily: f.daily, at: Date.now(), place: p.name, auto: !!p.auto });
-    if (a?.current) W.air = a.current;
+    if (f?.current) W.air = a?.current || null; // 위치를 바꿨는데 공기만 못 받으면 옛 도시 값이 남지 않게
+    W.failed = !f?.current;
     drawDock();
   }
   // 한국 환경부 기준 등급
   const airGrade = (v, cut) => (v == null ? ['—', ''] : v <= cut[0] ? ['좋음', 'is-good'] : v <= cut[1] ? ['보통', ''] : v <= cut[2] ? ['나쁨', 'is-bad'] : ['매우 나쁨', 'is-bad']);
   function weatherBig() {
     const loc = `<form class="wx__loc" data-form="loc"><input name="q" placeholder="도시 이름 (예: 부산, Tokyo)" autocomplete="off"><button class="u-btn-ghost" type="submit">위치 바꾸기</button>${settings.weather ? '<button type="button" class="u-btn-ghost" data-act="loc-auto">IP 위치로</button>' : ''}</form>`;
-    if (!W.now) return `<p class="empty">날씨를 불러오는 중…</p>${loc}`;
+    if (!W.now) return `<p class="empty">${W.failed ? '날씨를 불러오지 못했어요. 잠시 뒤 다시 열어 보세요.' : '날씨를 불러오는 중…'}</p>${loc}`;
     const n = W.now, d = W.daily, h = W.hourly, nowH = n.time.slice(0, 13);
     const i0 = Math.max(0, h.time.findIndex((t) => t.slice(0, 13) >= nowH)), hours = h.time.slice(i0, i0 + 12).map((t, k) => ({ t, temp: h.temperature_2m[i0 + k], rain: h.precipitation_probability[i0 + k] }));
     const tMin = Math.min(...hours.map((x) => x.temp)), tMax = Math.max(...hours.map((x) => x.temp));
@@ -655,7 +677,7 @@
       <section>
         <h3>할 일 <span>${todos.length ? (remain ? `${remain}개 남음` : '다 했어요') : ''}</span></h3>
         <form class="td__add" data-form="todo"><input name="t" maxlength="200" placeholder="할 일 추가 (Enter)" autocomplete="off"><button class="u-btn" type="submit">추가</button></form>
-        <ul class="td__list">${todos.map((t, i) => `<li class="${t.done ? 'is-done' : ''}"><button type="button" class="td__check" data-todo="toggle" data-i="${i}" aria-pressed="${t.done}" aria-label="끝냄 표시">${t.done ? '✓' : ''}</button><span>${esc(t.text)}</span><button type="button" class="td__del" data-todo="del" data-i="${i}" aria-label="지우기">×</button></li>`).join('') || '<li class="empty">할 일이 없어요</li>'}</ul>
+        <ul class="td__list">${todos.map((t) => `<li class="${t.done ? 'is-done' : ''}"><button type="button" class="td__check" data-todo="toggle" data-i="${esc(t.id)}" aria-pressed="${t.done}" aria-label="끝냄 표시">${t.done ? '✓' : ''}</button><span>${esc(t.text)}</span><button type="button" class="td__del" data-todo="del" data-i="${esc(t.id)}" aria-label="지우기">×</button></li>`).join('') || '<li class="empty">할 일이 없어요</li>'}</ul>
         ${todos.some((t) => t.done) ? '<button type="button" class="u-btn-ghost td__clear" data-todo="clear">끝낸 것 지우기</button>' : ''}
       </section>
     </div>`;
@@ -670,8 +692,9 @@
     });
     b.addEventListener('click', (e) => {
       const x = e.target.closest('[data-todo]'); if (!x) return;
-      const i = +x.dataset.i, k = x.dataset.todo;
-      if (k === 'toggle') todos[i].done = !todos[i].done; else if (k === 'del') todos.splice(i, 1); else todos = todos.filter((t) => !t.done);
+      // 번호가 아니라 id로 찾는다: 그 사이 동기화로 순서가 바뀌어도 누른 그것만
+      const k = x.dataset.todo, t = todos.find((y) => y.id === x.dataset.i);
+      if (k === 'toggle') { if (t) t.done = !t.done; } else if (k === 'del') todos = todos.filter((y) => y !== t); else todos = todos.filter((y) => !y.done);
       saveTodos(); refreshBig(); drawDock();
     });
   }
@@ -679,8 +702,8 @@
   /* ── 칸: Memo (카드로, 검색) ── */
   let memoQ = '';
   function memoCards() {
-    const q = memoQ.trim().toLowerCase(), list = memos.map((m, i) => [m, i]).filter(([m]) => !q || m.text.toLowerCase().includes(q));
-    return list.map(([m, i]) => `<article class="mm__card"><p>${esc(m.text)}</p><footer><time>${md(ymd(m.t))} ${hmOf(m.t)}</time><button type="button" data-memo="del" data-i="${i}" aria-label="지우기">×</button></footer></article>`).join('') || `<p class="empty">${q ? '찾은 메모가 없어요' : '메모가 없어요. 위에 적어 보세요.'}</p>`;
+    const q = memoQ.trim().toLowerCase(), list = memos.filter((m) => !q || m.text.toLowerCase().includes(q));
+    return list.map((m) => `<article class="mm__card"><p>${esc(m.text)}</p><footer><time>${md(ymd(m.t))} ${hmOf(m.t)}</time><button type="button" data-memo="del" data-i="${esc(m.id)}" aria-label="지우기">×</button></footer></article>`).join('') || `<p class="empty">${q ? '찾은 메모가 없어요' : '메모가 없어요. 위에 적어 보세요.'}</p>`;
   }
   function memoBig() {
     return `<div class="mm">
@@ -695,7 +718,7 @@
     b.addEventListener('submit', (e) => { const f = e.target.closest('[data-form="memo"]'); if (!f) return; e.preventDefault(); add(f); });
     b.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.ctrlKey && e.target.name === 'm') { e.preventDefault(); add(e.target.form); } });
     b.addEventListener('input', (e) => { if (e.target.dataset.memo === 'q') { memoQ = e.target.value; grid(); } });
-    b.addEventListener('click', (e) => { const x = e.target.closest('[data-memo="del"]'); if (!x) return; memos.splice(+x.dataset.i, 1); saveMemos(); grid(); });
+    b.addEventListener('click', (e) => { const x = e.target.closest('[data-memo="del"]'); if (!x) return; memos = memos.filter((m) => m.id !== x.dataset.i); saveMemos(); grid(); });
   }
 
   /* ── 칸: Activity (잔디 크게 + 최근 커밋 + 저장소별) ──
@@ -705,7 +728,7 @@
     if (Date.now() - commitsAt < 10 * 60_000) return;
     commitsAt = Date.now();
     const ev = await Store.local('https://api.github.com/users/yde5536/events/public?per_page=100');
-    if (!Array.isArray(ev)) return;
+    if (!Array.isArray(ev)) { commitsAt = Date.now() - 9 * 60_000; return; } // 실패하면 1분 뒤부터 다시
     const repos = [...new Set(ev.filter((e) => e.type === 'PushEvent').map((e) => e.repo.name))].slice(0, 5);
     const lists = await Promise.all(repos.map((r) => Store.local(`https://api.github.com/repos/${r}/commits?per_page=20`).then((c) => (Array.isArray(c) ? c : [])
       .filter((x) => x.author?.type !== 'Bot' && !/\[bot\]/i.test(x.commit?.author?.name || '')) // 매시간 도는 캘린더 자동 커밋 같은 것은 뺀다
@@ -754,7 +777,7 @@
       </section>
       <section class="sy__cols">
         <div>
-          <h3>디스크</h3><ul class="sy__disks">${s.disks.map((d) => { const u = ((d.total - d.free) / d.total) * 100; return `<li><span>${esc(d.mount)}</span>${meter(u, u > 90)}<span>${gb(d.free)} 남음 / ${gb(d.total)}</span></li>`; }).join('')}</ul>
+          <h3>디스크</h3><ul class="sy__disks">${s.disks.map((d) => { const u = d.total ? ((d.total - d.free) / d.total) * 100 : 0; return `<li><span>${esc(d.mount)}</span>${meter(u, u > 90)}<span>${gb(d.free)} 남음 / ${gb(d.total)}</span></li>`; }).join('')}</ul>
           <h3>이 PC</h3><dl class="sy__facts"><div><dt>이름</dt><dd>${esc(s.host)}</dd></div><div><dt>Windows</dt><dd>${esc(s.os)}</dd></div><div><dt>CPU</dt><dd>${esc(s.cpu_name)} · ${s.cores}스레드</dd></div><div><dt>켜진 지</dt><dd>${upT}</dd></div></dl>
         </div>
         <div><h3>메모리를 많이 쓰는 프로그램</h3><ol class="sy__top">${s.top.map((p) => `<li><span>${esc(p.name.replace(/\.exe$/i, ''))}</span><span>${gb(p.mem)}</span></li>`).join('')}</ol><p class="sy__note">2초마다 새로 · 같은 이름은 합쳐서</p></div>
@@ -786,12 +809,12 @@
     },
     fetch: () => {
       const nx = nextEvent(), m = mainDd(), nk = newKev();
-      let left = ''; if (nx) { const d = Math.round((Date.parse(nx.start_at) - Date.now()) / 60000); left = d >= 60 ? `${Math.floor(d / 60)}시간 ${d % 60}분 뒤` : `${d}분 뒤`; }
+      let inTime = ''; if (nx) { const d = Math.round((Date.parse(nx.start_at) - Date.now()) / 60000); inTime = d >= 60 ? `${Math.floor(d / 60)}시간 ${d % 60}분 뒤` : `${d}분 뒤`; }
       const row = (k, v) => `<span class="ff__k">${k}</span><span>${v}</span>`, t = kst();
       return `<div class="ff"><img src="brand/logo/emblem-320.webp" alt="" width="112" height="112"><div class="ff__info"><p class="ff__title"><b>urigg</b>@<b>hub</b></p><p class="ff__rule"></p>${[
         row('날짜', `${t.getUTCMonth() + 1}월 ${t.getUTCDate()}일 ${WEEK[t.getUTCDay()]}요일`),
         row('버전', appVer ? `v${esc(appVer)}${hubLatest && hubLatest !== appVer ? ` · <span class="warn">새 버전 v${esc(hubLatest)}</span>` : (S.patches.find((p) => p.v === appVer) ? ` · <span class="muted">${esc(S.patches.find((p) => p.v === appVer).title)}</span>` : '')}` : '<span class="muted">미리보기</span>'),
-        row('다음 일정', nx ? `<b>${esc(nx.title)}</b> · ${hm(nx.start_at)} (${left})` : (S.loggedIn ? '오늘 남은 일정 없음' : '로그인 필요')),
+        row('다음 일정', nx ? `<b>${esc(nx.title)}</b> · ${hm(nx.start_at)} (${inTime})` : (S.loggedIn ? '오늘 남은 일정 없음' : '로그인 필요')),
         row('D-day', m ? `${esc(m.title)} <b>${ddLabel(daysTo(m.target))}</b>` : '—'),
         row('KEV', nk.length ? `<span class="warn">새 항목 ${nk.length}</span> · ${esc(nk[0].vendor)} ${esc(nk[0].product)}` : `새 항목 없음 · 최근 ${S.kev.length}건`),
         row('CTF', `${S.ctf.length}개 예정 · <span class="ok">초보 ${S.ctf.filter((e) => e.beginner).length}</span>`),
@@ -806,7 +829,8 @@
     dday: (a) => {
       if (a[0] === 'add') {
         const date = a.at(-1), name = a.slice(1, -1).join(' ');
-        if (!name || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return '<span class="warn">사용법: dday add 이름 YYYY-MM-DD</span>';
+        const real = /^\d{4}-\d{2}-\d{2}$/.test(date) && Date.parse(`${date}T00:00:00Z`); // 2월 31일 같은 날도 거른다
+        if (!name || !real || new Date(real).toISOString().slice(0, 10) !== date) return '<span class="warn">사용법: dday add 이름 YYYY-MM-DD</span>';
         addDday(name, date).then(() => termLine(`<span class="ok">✓</span> D-day 추가: ${esc(name)} · ${ddLabel(daysTo(date))}`)).catch(() => termLine('<span class="warn">추가하지 못했어요 (로그인 확인)</span>'));
         return '<span class="muted">추가하는 중…</span>';
       }
@@ -818,7 +842,7 @@
       const k = S.keywords[kstDay(Date.now()) % (S.keywords.length || 1)]; return k ? show(k) : '—';
     },
     ip: () => `${esc(S.net?.ip || '—')}  <span class="muted">${esc(S.net?.isp || '')}</span>`,
-    ping: () => { const m = lastMs(); return m == null ? '아직 잰 값이 없어요' : `cloudflare  ${m} ms`; },
+    ping: () => { const m = lastMs(); return m === undefined ? '아직 잰 값이 없어요' : m === null ? warnLine('끊겼어요 (마지막으로 쟀을 때 답이 없었어요)') : `cloudflare  ${m} ms`; },
     open: (a) => {
       const k = a[0];
       if (['cal', 'calendar', 'today', 'alerts', 'kw', 'keyword', 'grass', 'dday'].includes(k)) return '그건 가운데로 불러오지 않아요. 아래로 스크롤하면 있어요.';
@@ -844,7 +868,7 @@
       return patchText(S.patches[0]);
     },
     version: () => `<b>Security.log HUB</b> v${esc(appVer || '?')}${hubLatest && appVer && hubLatest !== appVer ? `  <span class="warn">새 버전 v${esc(hubLatest)} · update로 받기</span>` : ''}\n<span class="muted">Tauri 2 · ${esc(navigator.userAgent.match(/Edg\/[\d.]+/)?.[0]?.replace('Edg/', 'WebView2 ') || 'browser')}</span>`,
-    reload: () => refreshAll().then(() => '<span class="ok">✓</span> 뉴스 · KEV · CTF · 일정 · D-day를 새로 불러왔어요'),
+    reload: () => refreshAll().then((ok) => (ok ? '<span class="ok">✓</span> 뉴스 · KEV · CTF · 일정 · D-day를 새로 불러왔어요' : warnLine('다 불러오지 못했어요. 인터넷을 확인해 주세요 (받아 둔 것은 그대로예요)'))),
     settings: () => { $('#settings').hidden = false; return '<span class="muted">설정을 열었어요 · Esc로 닫기</span>'; },
     whoami: () => (Auth.email() ? `${esc(Auth.email())}  <span class="muted">urigg@hub</span>` : '<span class="muted">로그인하지 않았어요</span>'),
     date: () => { const t = kst(); return `${t.getUTCFullYear()}년 ${t.getUTCMonth() + 1}월 ${t.getUTCDate()}일 ${WEEK[t.getUTCDay()]}요일 ${two(t.getUTCHours())}:${two(t.getUTCMinutes())}:${two(t.getUTCSeconds())} KST`; },
@@ -922,6 +946,7 @@
       if (!a.length) return agenda() + list();
       if (a[0] === 'rm' && a.length === 2) { const i = +a[1] - 1; if (!todos[i]) return warnLine('그 번호가 없어요'); todos.splice(i, 1); saveTodos(); return list(); }
       if (a[0] === 'clear' && a.length === 1) { todos = todos.filter((t) => !t.done); saveTodos(); return list(); }
+      if (tooLong(rest)) return warnLine(`너무 길어요 (${Sync.MAX}자까지)`);
       todos.push({ text: rest, done: false, t: Date.now() }); saveTodos();
       return `<span class="ok">✓</span> ${todos.length}번에 추가: ${esc(rest)}`;
     },
@@ -931,6 +956,7 @@
       if (!a.length) return list();
       if (a[0] === 'rm' && a.length === 2) { const i = +a[1] - 1; if (!memos[i]) return warnLine('그 번호가 없어요'); memos.splice(i, 1); saveMemos(); return list(); }
       if (a[0] === 'clear' && a.length === 1) { const n = memos.length; memos = []; saveMemos(); return `<span class="ok">✓</span> 메모 ${n}개를 지웠어요`; }
+      if (tooLong(rest)) return warnLine(`너무 길어요 (${Sync.MAX}자까지)`);
       memos.unshift({ text: rest, t: Date.now() }); saveMemos();
       return `<span class="ok">✓</span> 적었어요  <span class="muted">memo로 목록</span>`;
     },
@@ -1062,7 +1088,7 @@
     termLine(`${PS1} ${esc(raw)}`);
     if (!c) return;
     let out;
-    try { out = CMDS[c] ? CMDS[c](a, rest) : `<span class="warn">bash: ${esc(c)}: command not found</span>  <span class="muted">help로 목록</span>`; }
+    try { out = Object.hasOwn(CMDS, c) ? CMDS[c](a, rest) : `<span class="warn">bash: ${esc(c)}: command not found</span>  <span class="muted">help로 목록</span>`; }
     catch (err) { out = warnLine(`${esc(c)}: ${esc(err.message)}`); }
     if (out instanceof Promise) { const p = termLine('<span class="muted">잠시만요…</span>'); out.then((h) => { p.innerHTML = h; }).catch((err) => { p.innerHTML = warnLine(esc(err.message)); }); }
     else if (out) termLine(out);
@@ -1112,36 +1138,58 @@
   /* ── 데이터 불러오기 ── */
   async function loadPublic() {
     const [news, kev, ctf, gh, blog, net] = await Promise.all([Store.api('news'), Store.api('kev'), Store.api('ctf'), Store.api('github'), Store.api('blog'), Store.net()]);
-    S.news = (news?.items || []).filter((n) => daysAgo(n.date) <= 3);
-    S.kev = kev?.items || [];
-    S.ctf = (ctf?.events || []).filter((e) => Date.parse(e.finish) > Date.now());
+    // 못 받은 것은 전에 받아 둔 것을 그대로 둔다
+    if (news?.items) { S.news = news.items; S.got.news = true; }
+    if (kev?.items) S.kev = kev.items;
+    if (ctf?.events) { S.ctf = ctf.events; S.got.ctf = true; }
+    S.news = S.news.filter((n) => /^https?:/.test(n.link) && daysAgo(n.date) <= 3);
+    S.ctf = S.ctf.filter((e) => Date.parse(e.finish) > Date.now());
     S.activity = gh?.activity || S.activity; S.release = gh?.release || S.release;
     S.posts = blog?.posts || S.posts;
     S.net = net || S.net;
+    return !!(news || kev || ctf || gh);
   }
   async function loadPrivate() {
     const s = await Auth.session();
-    S.loggedIn = !!s;
-    if (!s) { S.events = []; S.ddays = []; return; }
+    S.loggedIn = !Auth.expired();
+    if (!S.loggedIn) { S.events = []; S.ddays = []; return true; }
+    if (!s) return false; // 인터넷 문제: 받아 둔 것을 그대로 둔다
+    let ok = true;
     const from = `${ymd()}T00:00:00+09:00`, to = `${ymd(Date.now() + 2 * DAY)}T00:00:00+09:00`;
-    try { S.events = (await Auth.rest(`events?select=title,emoji,start_at,all_day&start_at=gte.${encodeURIComponent(from)}&start_at=lt.${encodeURIComponent(to)}&order=start_at.asc&limit=50`)) || []; } catch { S.events = []; }
-    try { S.ddays = (await Auth.rest('ddays?select=id,title,target,is_main&order=target.asc')) || []; } catch { S.ddays = []; }
+    try { S.events = (await Auth.rest(`events?select=title,emoji,start_at,all_day&start_at=gte.${encodeURIComponent(from)}&start_at=lt.${encodeURIComponent(to)}&order=start_at.asc&limit=50`)) || []; } catch { ok = false; }
+    try { S.ddays = (await Auth.rest('ddays?select=id,title,target,is_main&order=target.asc')) || []; } catch { ok = false; }
     await syncNotes().catch(() => {});
+    return ok;
   }
   // keep: 입력 중인 글을 지우지 않도록 데이터가 바뀌어도 저절로 다시 그리지 않는 칸 (Tools)
-  function drawAll() { drawDock(); drawTimeline(); drawDdays(); buildAlerts(); drawGrass(); drawKeyword(); if (open && !PANELS.find((x) => x.id === open)?.keep) refreshBig(); }
-  async function refreshAll() { await Promise.all([loadPublic().then(() => loadWeather(true)), loadPrivate()]); drawAll(); } // 날씨는 IP 위치(S.net)를 받은 다음
+  function drawAll() { drawDock(); drawTimeline(); drawDdays(); buildAlerts(); drawGrass(); drawKeyword(); refreshBig(true); }
+  // 전부 새로 받기. 이미 받는 중이면 그것을 같이 기다린다. 다 받았으면 true
+  // 다음 때(nextAt): 잘 되면 30분 뒤, 안 되면 1·2·4…분 뒤, 날짜가 바뀌거나 인터넷이 다시 되면 바로
+  let refreshing = null, nextAt = 0, failedTimes = 0, shownDay = '';
+  function refreshAll() {
+    refreshing ||= Promise.all([loadPublic().then(async (ok) => { await loadWeather(true); return ok; }), loadPrivate()]).then((r) => r.every(Boolean), () => false).then((ok) => {
+      failedTimes = ok ? 0 : failedTimes + 1;
+      nextAt = Date.now() + (ok ? 30 : Math.min(30, 2 ** (failedTimes - 1))) * 60_000;
+      shownDay = ymd(); refreshing = null; drawAll();
+      return ok;
+    }); // 날씨는 IP 위치(S.net)를 받은 다음
+    return refreshing;
+  }
+  const refreshIfDue = () => { if (document.hidden || (Date.now() < nextAt && shownDay === ymd())) return false; refreshAll(); return true; };
   Promise.all([Store.local('data/keywords.json'), Store.local('data/vulns.json'), Store.local('data/patches.json')]).then(([k, v, pn]) => { S.keywords = k || []; S.vulns = v || []; S.patches = pn || []; drawKeyword(); drawDock(); });
 
   /* ── 잠금 화면 ── */
   const lockEl = $('#lock'), form = $('#lock-form'), msg = $('#lock-msg'), pin = $('#pin');
-  let mode = 'pin', newPin = null, started = false;
+  let mode = 'pin', newPin = null, started = false, changing = false; // changing: 설정에서 PIN 바꾸는 중 (취소할 수 있음)
+  // 잠그면 뒤 화면은 Tab 키로도 못 들어가게 막는다
+  const cover = (on) => { lockEl.hidden = !on; document.body.classList.toggle('is-locked', on); $('.hub').inert = on; };
   const say = (text, err) => { msg.textContent = text; msg.classList.toggle('is-error', !!err); };
   function setMode(m, text = '', err = false) {
     mode = m; newPin = m === 'setpin' ? null : newPin;
     $('#lock-login').hidden = m !== 'login';
     $('#lock-pinbox').hidden = !['pin', 'setpin', 'confirm'].includes(m);
-    $('#lock-alt').hidden = m !== 'pin';
+    $('#lock-alt').hidden = m !== 'pin' && !changing;
+    $('#lock-alt').textContent = changing ? '취소' : '비밀번호로 로그인';
     pin.value = ''; showPin(false);
     pin.placeholder = m === 'setpin' ? '새 PIN 6자리' : m === 'confirm' ? 'PIN 한 번 더' : 'PIN';
     say(text || (m === 'login' ? 'Supabase 계정으로 로그인하세요' : m === 'setpin' ? '이 PC에서 쓸 PIN을 정하세요' : ''), err);
@@ -1149,15 +1197,17 @@
   }
   function lock() {
     back(true); $('#settings').hidden = true; scrollTo(0, 0);
-    lockEl.hidden = false; document.body.classList.add('is-locked');
-    setMode(Auth.hasSession() && Auth.hasPin() ? 'pin' : 'login');
+    cover(true); changing = false;
+    setMode(!Auth.expired() && Auth.hasPin() ? 'pin' : 'login');
   }
   function unlock() {
-    lockEl.hidden = true; document.body.classList.remove('is-locked');
+    cover(false); changing = false;
     $('#set-email').textContent = Auth.email() || '—';
     if (!started) { started = true; start(); } else refreshAll();
     cmd.focus();
   }
+  // 로그인이 살아 있나. 인터넷이 안 되는 것(막 켠 PC 등)은 만료로 치지 않고, 오래 기다리지도 않는다
+  const canOpen = async () => { await Promise.race([Auth.session(), new Promise((r) => setTimeout(r, 3000))]); return !Auth.expired(); };
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     if (mode !== 'login') return;
@@ -1174,28 +1224,37 @@
     if (mode === 'setpin') { newPin = v; setMode('confirm'); newPin = v; return; }
     if (mode === 'confirm') { if (v === newPin) { await Auth.setPin(v); unlock(); } else { setMode('setpin', '두 번 넣은 PIN이 달라요. 다시 정하세요', true); } return; }
     const r = await Auth.checkPin(v);
-    if (r === true) { if (await Auth.session()) unlock(); else setMode('login', '로그인이 만료됐어요. 다시 로그인하세요', true); }
+    if (r === true) { if (await canOpen()) unlock(); else setMode('login', '로그인이 만료됐어요. 다시 로그인하세요', true); }
     else if (r === 'reset') setMode('login', 'PIN을 5번 틀렸어요. 비밀번호로 로그인하세요', true);
     else { pin.value = ''; say(`PIN이 맞지 않아요 (${r}번 남음)`, true); }
   });
   // PIN 보기: 누르면 숫자로, 다시 누르면 점으로. 잠글 때마다 점으로 돌아간다
   const showPin = (on) => { pin.type = on ? 'text' : 'password'; $('#pin-eye').setAttribute('aria-pressed', String(on)); $('#pin-eye').setAttribute('aria-label', on ? 'PIN 숨기기' : 'PIN 보기'); };
   $('#pin-eye').onclick = (e) => { e.preventDefault(); showPin(pin.type === 'password'); pin.focus(); };
-  $('#lock-alt').onclick = () => setMode('login');
+  $('#lock-alt').onclick = () => { if (changing) { changing = false; cover(false); cmd.focus(); } else setMode('login'); };
   $('#btn-lock').onclick = lock;
 
   // 자리 비우면 잠금
   let lastInput = Date.now();
   for (const ev of ['pointermove', 'keydown', 'wheel', 'pointerdown']) addEventListener(ev, () => { lastInput = Date.now(); }, { passive: true });
-  setInterval(() => { if (settings.idle > 0 && lockEl.hidden && Date.now() - lastInput > settings.idle * 60_000) lock(); }, 30_000);
+  // 달력 위젯(iframe) 안에서 움직이는 것도 쓰는 중으로 친다. Ctrl+L도 거기서 되게
+  const watchCal = () => {
+    const w = $('#cal-frame').contentWindow;
+    try {
+      for (const ev of ['pointermove', 'keydown', 'wheel', 'pointerdown']) w.addEventListener(ev, () => { lastInput = Date.now(); }, { passive: true });
+      w.addEventListener('keydown', (e) => { if (e.ctrlKey && e.key.toLowerCase() === 'l') { e.preventDefault(); lock(); } });
+    } catch {}
+  };
+  $('#cal-frame').addEventListener('load', watchCal); watchCal();
+  setInterval(() => { if (settings.idle > 0 && (lockEl.hidden || changing) && Date.now() - lastInput > settings.idle * 60_000) lock(); }, 30_000);
 
   /* ── 단축키 ── */
   addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') { if (!$('#settings').hidden) $('#settings').hidden = true; else if (open) back(); else if (toastsEl.lastElementChild) dismiss(toastsEl.lastElementChild); }
+    if (e.key === 'Escape' && lockEl.hidden) { if (!$('#settings').hidden) $('#settings').hidden = true; else if (open) back(); else if (toastsEl.lastElementChild) dismiss(toastsEl.lastElementChild); }
     if (open === 'vuln' && (e.key === 'ArrowRight' || e.key === 'ArrowLeft') && !e.target.closest('input, textarea, select')) { e.preventDefault(); stepVuln(e.key === 'ArrowRight' ? 1 : -1); }
     if (e.ctrlKey && e.key.toLowerCase() === 'l') { e.preventDefault(); lock(); }
     if (e.ctrlKey && e.key === ',') { e.preventDefault(); if (lockEl.hidden) $('#settings').hidden = false; }
-    if (e.key === 'F5') { e.preventDefault(); refreshAll(); }
+    if (e.key === 'F5') { e.preventDefault(); if (started) refreshAll(); }
     if (e.key === 'F11' && win) { e.preventDefault(); win.isFullscreen().then((f) => win.setFullscreen(!f)).catch(() => {}); }
   });
 
@@ -1203,16 +1262,20 @@
   $('#win-min').onclick = () => win?.minimize();
   $('#win-max').onclick = () => win?.toggleMaximize();
   $('#win-close').onclick = () => { if (!win) return; if (settings.close === 'tray') win.hide(); else invoke('plugin:process|exit', { code: 0 }).catch(() => win.close()); };
-  $('.bar').addEventListener('dblclick', (e) => { if (!e.target.closest('button')) win?.toggleMaximize(); });
+  // 끄는 자리(data-tauri-drag-region)의 두 번 누르기는 Tauri가 이미 처리한다. 여기서 또 하면 커졌다 바로 돌아온다
+  $('.bar').addEventListener('dblclick', (e) => { if (!e.target.closest('button') && !e.target.hasAttribute('data-tauri-drag-region')) win?.toggleMaximize(); });
+  // Alt+F4 · 작업 표시줄의 '창 닫기'도 설정의 '닫기 버튼'을 따른다
+  win?.onCloseRequested?.((e) => { if (settings.close === 'tray') { e.preventDefault(); win.hide(); } })?.catch?.(() => {});
 
   /* ── 설정 ── */
   $('#btn-settings').onclick = () => { if (lockEl.hidden) $('#settings').hidden = !$('#settings').hidden; };
   $('#settings-close').onclick = () => { $('#settings').hidden = true; };
   $('#set-size').value = settings.size; $('#set-close').value = settings.close; $('#set-idle').value = String(settings.idle); $('#set-startlock').checked = settings.startLock; $('#set-update').checked = settings.update;
-  const applySize = (v) => {
+  const applySize = async (v, atStart) => {
     if (!v || !win) return;
+    if (atStart && await win.isMaximized().catch(() => false)) return; // 최대화해 둔 창은 그대로
     const [w, h] = v.split('x').map(Number), L = T.dpi?.LogicalSize || T.window?.LogicalSize;
-    if (L) win.setSize(new L(w, h)).then(() => win.center()).catch(() => {});
+    if (L) win.setSize(new L(w, h)).then(() => { if (!atStart) return win.center(); }).catch(() => {});
   };
   $('#set-size').onchange = (e) => { settings.size = e.target.value; saveSettings(); applySize(settings.size); };
   $('#set-close').onchange = (e) => { settings.close = e.target.value; saveSettings(); };
@@ -1221,7 +1284,7 @@
   $('#set-update').onchange = (e) => { settings.update = e.target.checked; saveSettings(); };
   invoke('plugin:autostart|is_enabled').then((on) => { $('#set-autostart').checked = !!on; }).catch(() => { $('#set-autostart').disabled = true; });
   $('#set-autostart').onchange = (e) => invoke(`plugin:autostart|${e.target.checked ? 'enable' : 'disable'}`).catch(() => {});
-  $('#set-pin').onclick = () => { $('#settings').hidden = true; lockEl.hidden = false; document.body.classList.add('is-locked'); setMode('setpin', '새 PIN을 정하세요'); };
+  $('#set-pin').onclick = () => { $('#settings').hidden = true; cover(true); changing = true; setMode('setpin', '새 PIN을 정하세요'); };
   $('#set-logout').onclick = () => { Auth.signOut(); S.loggedIn = false; S.events = []; S.ddays = []; drawAll(); $('#cal-frame').contentWindow?.location.reload(); lock(); };
   const checkUpdate = (manual) => invoke('check_update').then((r) => {
     const [state, v] = String(r).split(':');
@@ -1246,21 +1309,21 @@
     termLine('<span class="muted">불러오는 중…</span>', 'loading');
     refreshAll().then(() => { body.querySelector('.loading')?.remove(); exec('fetch'); showNewPatch(); });
     schedulePing(); ping();
-    setInterval(() => { if (!document.hidden) refreshAll(); }, 30 * 60_000);
     // 분이 바뀌는 순간에 맞춰 다시 그린다 (30초마다 아무 때나 그리면 "지금"이 최대 30초 늦었다)
-    const minuteTick = () => setTimeout(() => { drawTimeline(); minuteTick(); }, 60_000 - (Date.now() % 60_000) + 30);
+    const minuteTick = () => setTimeout(() => { drawTimeline(); refreshIfDue(); minuteTick(); }, 60_000 - (Date.now() % 60_000) + 30);
     minuteTick();
     addEventListener('visibilitychange', () => {
       if (document.hidden) return;
       drawTimeline();
-      syncNotes().then((changed) => { if (!changed) return; drawDock(); if (!stage.contains(document.activeElement) || document.activeElement === document.body) refreshBig(); }).catch(() => {});
+      if (!refreshIfDue()) syncNotes().then((changed) => { if (changed) { drawDock(); refreshBig(true); } }).catch(() => {});
     });
+    addEventListener('online', () => refreshAll());
     addEventListener('resize', drawTimeline);
     if (settings.update) setTimeout(() => checkUpdate(false).catch(() => {}), 8000);
   }
-  applySize(settings.size);
+  applySize(settings.size, true); // 크기만. 자리는 지난번 자리 그대로 (window-state)
   drawDock(); drawTimeline(); drawDdays(); buildAlerts(); drawGrass();
   // 켤 때 PIN 묻기를 끄면, 이미 로그인과 PIN이 있는 PC에선 바로 연다 (로그인이 만료됐으면 잠금 화면으로)
-  if (!settings.startLock && Auth.hasSession() && Auth.hasPin()) Auth.session().then((s) => (s ? unlock() : lock()), () => lock());
+  if (!settings.startLock && Auth.hasSession() && Auth.hasPin()) canOpen().then((ok) => (ok ? unlock() : lock()), () => lock());
   else lock();
 })();
