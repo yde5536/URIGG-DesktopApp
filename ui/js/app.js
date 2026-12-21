@@ -170,7 +170,7 @@
      file = 릴리스에 늘 같은 이름으로 올라가는 설치 파일 (releases/latest/download/<file>) */
   const APPS = [
     { repo: 'URIGG-ClaudeCalender', name: '코워크 캘린더', icon: 'images/calendar-icon-96.webp', file: 'CoworkCalendar-setup.exe', desc: '대화로 짠 일정을 위젯·아이폰에 띄우는 캘린더' },
-    { repo: 'URIGG-ACCLapTimer', name: 'ACC 랩타임 기록기', icon: 'images/acc-laptimer-icon-128.png', file: 'AccLapTimer-setup.exe', desc: 'ACC 랩이 끝날 때마다 랩타임 · 섹터 · 서킷 · 차량을 자동으로 기록' },
+    { repo: 'URIGG-ACCLapTimer', name: 'URIGG 랩노트', icon: 'images/acc-laptimer-icon-128.png', file: 'AccLapTimer-setup.exe', desc: 'ACC를 달리면 랩타임을 자동으로 기록하고 정리 · 비교' },
   ];
   const appRel = {};
   let appsChecked = 0;
