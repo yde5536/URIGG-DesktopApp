@@ -39,6 +39,12 @@ const mock = (seed) => `(() => {
   const iso = (min) => new Date(Date.now() + min * 60000).toISOString(), day = (n) => iso(n * 1440).slice(0, 10);
   const db = () => JSON.parse(localStorage.getItem('__db') || '[]'), put = (d) => localStorage.setItem('__db', JSON.stringify(d));
   const real = window.fetch;
+  if (localStorage.__tauri) {
+    window.__win = []; const did = (k) => () => { window.__win.push(k); return Promise.resolve(); };
+    const sys = { os: 'Windows 10', host: 'PC', cpu_name: 'CPU', cores: 2, cpu: 10, per_core: [5, 15], mem_total: 100, mem_used: 50, uptime: 100, disks: [{ mount: 'C:', total: 100, free: 50 }, { mount: 'E:', total: 0, free: 0 }], top: [{ name: 'a.exe', mem: 10 }], battery: null };
+    window.__TAURI__ = { app: { getVersion: async () => '0.4.1' }, core: { invoke: async (c) => (c === 'system_info' ? sys : c === 'check_update' ? 'latest:0.4.1' : c.includes('is_enabled') ? true : null) },
+      window: { getCurrentWindow: () => ({ minimize: did('min'), toggleMaximize: did('max'), hide: did('hide'), center: did('center'), isMaximized: async () => false, onCloseRequested: async (f) => { window.__close = f; } }) } };
+  }
   window.__calls = [];
   window.__delay = 0;
   window.fetch = async (u, o = {}) => {
@@ -196,7 +202,23 @@ async function typing() {
   await p.close();
 }
 
-const parts = [commands, terminal, syncing, locking, typing];
+/* 앱에서만 도는 부분: 가짜 Tauri로 */
+async function inApp() {
+  const p = await fresh({ '__tauri': '1', 'urigg-hub-seen-version': '0.0.1' });
+  check('앱: 열림', await p.ready());
+  check('앱: 버전', (await p.run('version')).includes('v0.4.1'));
+  check('앱: 업데이트 뒤 패치노트', (await p.ev(`document.querySelector('#term-body').innerText`)).includes('v0.4.1로 업데이트했어요'));
+  check('앱: update', (await p.run('update')).includes('최신 버전이에요'));
+  await p.run('open system'); await wait(200); check('앱: System 칸', (await p.panel())?.includes('배터리 없음') && !(await p.ev(`document.querySelector('.big__body').innerHTML`)).includes('NaN'), await p.panel()); await p.shot('system-app');
+  check('앱: Alt+F4 → 트레이', await p.ev(`(async () => { let stopped = false; await window.__close({ preventDefault() { stopped = true; } }); return stopped && window.__win.includes('hide'); })()`));
+  await p.ev(`(() => { const s = document.querySelector('#set-close'); s.value = 'quit'; s.onchange({ target: s }); })()`);
+  check('앱: 닫기=종료면 막지 않음', await p.ev(`(async () => { let stopped = false; await window.__close({ preventDefault() { stopped = true; } }); return !stopped; })()`));
+  await p.ev(`(() => { window.__win.length = 0; for (const s of ['.bar', '.bar__mark img']) document.querySelector(s).dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); })()`);
+  check('앱: 제목 줄 두 번 누르기는 한 번만', (await p.ev(`window.__win.join()`)) === 'max', await p.ev(`window.__win`));
+  await p.close();
+}
+
+const parts = [inApp, commands, terminal, syncing, locking, typing];
 const res = await Promise.allSettled(parts.map((f) => f()));
 res.forEach((r, i) => { if (r.status === 'rejected') { fails.push(parts[i].name); console.log(`✗ ${parts[i].name}: ${r.reason?.message}`); } });
 if (errors.length) { fails.push('화면 오류'); console.log('✗ 화면 오류\n' + [...new Set(errors)].join('\n')); }
