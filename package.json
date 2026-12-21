@@ -1,7 +1,7 @@
 {
   "name": "urigg-hub",
   "private": true,
-  "version": "0.4.5",
+  "version": "1.0.0",
   "scripts": {
     "tauri": "tauri",
     "dev": "tauri dev",
